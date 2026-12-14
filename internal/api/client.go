@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/OverloadBlitz/cloudcent-cli/internal/config"
@@ -91,46 +89,6 @@ func statusError(what string, status int, body []byte) error {
 		return fmt.Errorf("%s: CloudCent API %s; try again later", what, msg)
 	}
 	return fmt.Errorf("%s (%d): %s", what, status, string(body))
-}
-
-// FetchPricing calls POST /pricing with the given filters.
-func (c *Client) FetchPricing(products, regions []string, attrs map[string]string, prices []string) (*PricingAPIResponse, error) {
-	params := url.Values{}
-	for _, p := range products {
-		parts := strings.SplitN(p, " ", 2)
-		if len(parts) >= 1 && parts[0] != "" {
-			params.Add("provider", parts[0])
-		}
-		if len(parts) == 2 && parts[1] != "" {
-			params.Add("products", parts[1])
-		}
-	}
-	for _, r := range regions {
-		params.Add("region", r)
-	}
-
-	endpoint := APIBaseURL + "/pricing?" + params.Encode()
-	status, respBytes, err := c.post(endpoint, PricingRequest{Attrs: attrs, Prices: prices})
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to pricing API: %w", err)
-	}
-
-	if status == http.StatusNotFound {
-		return &PricingAPIResponse{Data: []PricingItem{}, Total: 0}, nil
-	}
-	if status >= 300 {
-		return nil, statusError("API request failed", status, respBytes)
-	}
-
-	var result PricingAPIResponse
-	if err := json.Unmarshal(respBytes, &result); err != nil {
-		preview := string(respBytes)
-		if len(preview) > 500 {
-			preview = preview[:500]
-		}
-		return nil, fmt.Errorf("failed to parse pricing response: %w (first 500 chars: %s)", err, preview)
-	}
-	return &result, nil
 }
 
 func (c *Client) FetchPricingBatch(requests BatchPricingRequest) (*BatchPricingApiResponse, error) {

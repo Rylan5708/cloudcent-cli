@@ -73,46 +73,6 @@ func TestPostSendsJSONWithoutCredentials(t *testing.T) {
 	}
 }
 
-func TestFetchPricingReturnsEmptyResponseOnNotFound(t *testing.T) {
-	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPost {
-			t.Fatalf("expected POST request, got %s", req.Method)
-		}
-		if req.URL.Path != "/pricing" {
-			t.Fatalf("expected /pricing path, got %s", req.URL.Path)
-		}
-
-		query := req.URL.Query()
-		if got := query["provider"]; len(got) != 1 || got[0] != "aws" {
-			t.Fatalf("unexpected provider query: %#v", got)
-		}
-		if got := query["products"]; len(got) != 1 || got[0] != "ec2" {
-			t.Fatalf("unexpected products query: %#v", got)
-		}
-		if got := query["region"]; len(got) != 1 || got[0] != "us-east-1" {
-			t.Fatalf("unexpected region query: %#v", got)
-		}
-
-		return response(http.StatusNotFound, "not found"), nil
-	})
-
-	result, err := client.FetchPricing(
-		[]string{"aws ec2"},
-		[]string{"us-east-1"},
-		map[string]string{"instance_type": "t3.micro"},
-		[]string{"onDemand"},
-	)
-	if err != nil {
-		t.Fatalf("FetchPricing returned error: %v", err)
-	}
-	if result.Total != 0 {
-		t.Fatalf("expected total 0, got %d", result.Total)
-	}
-	if len(result.Data) != 0 {
-		t.Fatalf("expected no data, got %d items", len(result.Data))
-	}
-}
-
 func TestFetchPricingBatchUsesExpectedRequestShape(t *testing.T) {
 	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodPost {

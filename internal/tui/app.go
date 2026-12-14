@@ -43,6 +43,17 @@ type pricingResultMsg struct {
 	err  error
 }
 
+type productsResultMsg struct {
+	resp *api.ProductsResponse
+	err  error
+}
+
+type facetsResultMsg struct {
+	product string
+	resp    *api.FacetsResponse
+	err     error
+}
+
 type tickMsg struct{}
 
 // ── App model ─────────────────────────────────────────────────────────────────
@@ -58,6 +69,9 @@ type App struct {
 
 	client *api.Client
 	db     *db.DB
+	meta   *api.MetadataResponse
+	// startupCmd is the product fetch NewApp starts, run by Init.
+	startupCmd tea.Cmd
 
 	pricingView  *views.PricingView
 	historyView  *views.HistoryView
@@ -98,25 +112,34 @@ func NewApp(version string) (*App, error) {
 	}
 
 	if viewMode == ViewModePricing {
-		app.loadMetadataIntoView()
+		app.startupCmd = app.loadMetadataIntoView()
 	}
-
 	return app, nil
 }
 
-func (a *App) loadMetadataIntoView() {
+// loadMetadataIntoView reads the downloaded metadata and asks the API for the product list; the
+// builder's suggestions appear once that arrives. Call it on the App that is kept: Init's receiver is a copy.
+func (a *App) loadMetadataIntoView() tea.Cmd {
 	meta, err := api.LoadMetadataFromFile()
 	if err != nil {
-		return
+		return nil
 	}
-	opts := views.ProcessMetadata(meta)
-	a.pricingView.Options = opts
-	a.pricingView.UpdateSuggestions()
+	a.meta = meta
+	return fetchProductsCmd(a.client)
+}
+
+// facetsCmd fetches the facets of newly selected products, for their region and attribute suggestions.
+func (a App) facetsCmd() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, name := range a.pricingView.FacetsNeeded() {
+		cmds = append(cmds, fetchFacetsCmd(a.client, name))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Init implements tea.Model.
 func (a App) Init() tea.Cmd {
-	return tickCmd()
+	return tea.Batch(tickCmd(), a.startupCmd)
 }
 
 func tickCmd() tea.Cmd {
@@ -163,7 +186,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		}
-		a.loadMetadataIntoView()
+		cmd := a.loadMetadataIntoView()
 		if a.viewMode == ViewModeSetup {
 			a.viewMode = ViewModePricing
 			a.setupState = SetupStatePrompt
@@ -172,6 +195,28 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.refreshMsgFrames = 40
 			a.setupState = SetupStatePrompt
 		}
+		return a, cmd
+
+	case productsResultMsg:
+		if msg.err != nil {
+			a.pricingView.ErrorMessage = "Could not load products: " + msg.err.Error()
+			return a, nil
+		}
+		a.pricingView.Options = views.NewPricingOptions(a.meta, msg.resp)
+		a.pricingView.UpdateSuggestions()
+		return a, a.facetsCmd()
+
+	case facetsResultMsg:
+		if a.pricingView.Options == nil {
+			return a, nil
+		}
+		if msg.err != nil {
+			a.pricingView.Options.FacetsFailed(msg.product)
+			a.pricingView.ErrorMessage = "Could not load filters for " + msg.product + ": " + msg.err.Error()
+			return a, nil
+		}
+		a.pricingView.Options.AddFacets(msg.resp)
+		a.pricingView.UpdateSuggestions()
 
 	case pricingResultMsg:
 		a.pricingView.Loading = false
@@ -227,10 +272,12 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch a.viewMode {
 	case ViewModePricing:
 		event := a.pricingView.HandleKey(key)
-		return a.handlePricingEvent(event)
+		m, cmd := a.handlePricingEvent(event)
+		return m, tea.Batch(cmd, a.facetsCmd())
 	case ViewModeHistory:
 		event, idx := a.historyView.HandleKey(key)
-		return a.handleHistoryEvent(event, idx)
+		m, cmd := a.handleHistoryEvent(event, idx)
+		return m, tea.Batch(cmd, a.facetsCmd())
 	case ViewModeSettings:
 		event := a.settingsView.HandleKey(key)
 		return a.handleSettingsEvent(event)
@@ -382,6 +429,11 @@ func (a App) submitPricingQuery() (tea.Model, tea.Cmd) {
 	if a.pricingView.Loading {
 		return a, nil
 	}
+	params, err := a.pricingView.SearchParams()
+	if err != nil {
+		a.pricingView.ErrorMessage = err.Error()
+		return a, nil
+	}
 	b := &a.pricingView.CommandBuilder
 	products := append([]string{}, b.ProductTags...)
 	regions := append([]string{}, b.RegionTags...)
@@ -400,7 +452,7 @@ func (a App) submitPricingQuery() (tea.Model, tea.Cmd) {
 	a.pricingView.Loading = true
 	a.pricingView.ErrorMessage = ""
 
-	return a, fetchPricingCmd(a.client, products, regions, attrsMap, prices)
+	return a, fetchPricingCmd(a.client, params)
 }
 
 // View implements tea.Model.
@@ -500,10 +552,27 @@ func downloadMetadataCmd(client *api.Client) tea.Cmd {
 	}
 }
 
-func fetchPricingCmd(client *api.Client, products, regions []string, attrs map[string]string, prices []string) tea.Cmd {
+func fetchPricingCmd(client *api.Client, params api.SearchParams) tea.Cmd {
 	return func() tea.Msg {
-		resp, err := client.FetchPricing(products, regions, attrs, prices)
-		return pricingResultMsg{resp: resp, err: err}
+		resp, err := client.SearchPricing(params)
+		if err != nil {
+			return pricingResultMsg{err: err}
+		}
+		return pricingResultMsg{resp: resp.AsPricingResponse()}
+	}
+}
+
+func fetchProductsCmd(client *api.Client) tea.Cmd {
+	return func() tea.Msg {
+		resp, err := client.FetchProducts()
+		return productsResultMsg{resp: resp, err: err}
+	}
+}
+
+func fetchFacetsCmd(client *api.Client, product string) tea.Cmd {
+	return func() tea.Msg {
+		resp, err := client.FetchFacets(product)
+		return facetsResultMsg{product: product, resp: resp, err: err}
 	}
 }
 

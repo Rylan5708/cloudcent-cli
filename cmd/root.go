@@ -19,6 +19,9 @@ var rootCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	},
+	// Execute prints the error once; a usage dump would bury it.
+	SilenceUsage:  true,
+	SilenceErrors: true,
 }
 
 // Execute is the entry point called from main.

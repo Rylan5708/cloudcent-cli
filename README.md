@@ -84,6 +84,10 @@ cloudcent pulumi estimate
 ```
 cloudcent                 # Show help
 cloudcent pulumi estimate  # Estimate costs from pulumi codes (see --budget/--baseline guardrails)
+cloudcent pricing products                # List the products pricing can search
+cloudcent pricing facets "Compute Instance"  # A product's providers, regions and attribute keys/values
+cloudcent pricing -p "Compute Instance" --provider aws -r us-east-1 -a instance_type=t3.micro
+                          # Search prices: -a key=value (repeatable), --price "<0.1", --sort on_demand, -l/--offset to page
 cloudcent history         # Show past queries
 cloudcent cache stats     # Show cache statistics
 cloudcent cache clear     # Clear cache and history

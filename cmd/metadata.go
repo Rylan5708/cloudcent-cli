@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/OverloadBlitz/cloudcent-cli/internal/api"
 	"github.com/spf13/cobra"
@@ -45,17 +47,15 @@ func runMetadataStats(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Printf("Products:    %d\n", len(meta.ProductRegions))
-	fmt.Printf("Attr groups: %d\n", len(meta.ProductAttrs))
-
-	totalRegions := map[string]struct{}{}
-	for _, regs := range meta.ProductRegions {
-		for _, r := range regs {
-			if r != "" {
-				totalRegions[r] = struct{}{}
-			}
-		}
+	providers := make([]string, 0, len(meta.ProviderRegions))
+	regions := 0
+	for p, regs := range meta.ProviderRegions {
+		providers = append(providers, fmt.Sprintf("%s %d", p, len(regs)))
+		regions += len(regs)
 	}
-	fmt.Printf("Regions:     %d\n", len(totalRegions))
+	sort.Strings(providers)
+	fmt.Printf("Providers:       %d (%s)\n", len(meta.ProviderRegions), strings.Join(providers, ", "))
+	fmt.Printf("Regions:         %d\n", regions)
+	fmt.Printf("Pulumi types:    %d priced, %d free\n", len(meta.PulumiResources), len(meta.FreeTypes))
 	return nil
 }

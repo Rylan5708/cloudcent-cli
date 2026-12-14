@@ -88,6 +88,7 @@ type Price struct {
 	Year               *AttrValue  `json:"year,omitempty"`
 	Unit               *string     `json:"unit,omitempty"`
 	PurchaseOption     *string     `json:"purchaseOption,omitempty"`
+	OfferingClass      *string     `json:"offeringClass,omitempty"` // AWS reserved cards name their purchase option this way
 	InterruptionMaxPct *AttrValue  `json:"interruptionMaxPct,omitempty"`
 }
 
@@ -102,7 +103,7 @@ type PricingItem struct {
 	MaxPrice   *AttrValue            `json:"maxPrice,omitempty"`
 }
 
-// PricingAPIResponse is the top-level response from POST /pricing.
+// PricingAPIResponse is a page of pricing rows as the TUI and its history cache keep them.
 type PricingAPIResponse struct {
 	Data  []PricingItem `json:"data"`
 	Total int64         `json:"total"`
@@ -111,12 +112,6 @@ type PricingAPIResponse struct {
 // BatchPricingApiResponse is the top-level response from POST /pricing/batch.
 // The API returns a JSON object keyed by product (e.g. {"ec2": [...]}).
 type BatchPricingApiResponse map[string][]PricingItem
-
-// PricingRequest is the POST body for /pricing.
-type PricingRequest struct {
-	Attrs  map[string]string `json:"attrs"`
-	Prices []string          `json:"prices"`
-}
 
 type BatchPricingRequestItem struct {
 	Provider string            `json:"provider"`
@@ -130,14 +125,12 @@ type BatchPricingRequest struct {
 	Requests []BatchPricingRequestItem `json:"requests"`
 }
 
-// MetadataResponse is the response from GET /pricing/metadata.
+// MetadataResponse is the response from GET /pricing/metadata. Products and their attributes
+// come from GET /pricing/products and /pricing/facets instead.
 type MetadataResponse struct {
-	ProductRegions  map[string][]string            `json:"product_regions"`
-	ProductAttrs    map[string][]string            `json:"product_attrs"`
-	AttributeValues map[string]map[string][]string `json:"attribute_values"`
-	ProductGroups   map[string]uint64              `json:"product_groups"`
-	PulumiResources map[string]PulumiResourceDef   `json:"pulumi_resources"`
-	FreeTypes       []string                       `json:"free_types"`
+	ProviderRegions map[string][]string          `json:"provider_regions"`
+	PulumiResources map[string]PulumiResourceDef `json:"pulumi_resources"`
+	FreeTypes       []string                     `json:"free_types"`
 }
 
 // PulumiResourceDef describes how to decode a Pulumi resource type for pricing.
