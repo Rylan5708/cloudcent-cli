@@ -64,7 +64,7 @@ func init() {
 	f.StringArrayVar(&pricingPrices, "price", nil, "Price filter, e.g. \"<0.1\" or \">=0.02\" (repeatable)")
 	f.StringVar(&pricingSort, "sort", "", "Sort by provider, region, min_price, max_price, a price column (on_demand, spot, reserved_1yr, ...) or attr.<key>")
 	f.BoolVar(&pricingDesc, "desc", false, "Sort descending")
-	f.IntVarP(&pricingLimit, "limit", "l", 20, "Results per page (at most 500)")
+	f.IntVarP(&pricingLimit, "limit", "l", 20, fmt.Sprintf("Results per page (at most %d)", api.MaxSearchLimit))
 	f.IntVar(&pricingOffset, "offset", 0, "Results to skip, for the next page")
 	f.StringVarP(&pricingOutput, "output", "o", "table", "Output format: table or json")
 	pricingProductsCmd.Flags().StringVarP(&pricingOutput, "output", "o", "table", "Output format: table or json")
@@ -86,8 +86,8 @@ func buildSearchParams() (api.SearchParams, error) {
 	if p.Product == "" {
 		return p, fmt.Errorf("--product is required, e.g. -p \"Compute Instance\" (see 'cloudcent pricing products')")
 	}
-	if p.Limit < 1 || p.Limit > 500 {
-		return p, fmt.Errorf("--limit must be between 1 and 500")
+	if p.Limit < 1 || p.Limit > api.MaxSearchLimit {
+		return p, fmt.Errorf("--limit must be between 1 and %d", api.MaxSearchLimit)
 	}
 	for _, a := range pricingAttrs {
 		k, v, ok := strings.Cut(a, "=")

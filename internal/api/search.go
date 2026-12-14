@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// MaxSearchLimit is the most rows /pricing/search returns in one call; the server caps larger requests.
+const MaxSearchLimit = 100
+
 // PriceColumns are the search results' normalized price columns, in display order.
 var PriceColumns = []string{"on_demand", "spot", "reserved_1yr", "reserved_3yr", "savings_plan_1yr", "savings_plan_3yr"}
 

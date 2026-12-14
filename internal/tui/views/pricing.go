@@ -260,7 +260,7 @@ func (v *PricingView) FacetsNeeded() []string {
 }
 
 // searchLimit is how many rows one TUI query fetches; the results pane pages through them locally.
-const searchLimit = 200
+const searchLimit = api.MaxSearchLimit
 
 var knownProviders = map[string]bool{"aws": true, "azure": true, "gcp": true, "oci": true}
 
