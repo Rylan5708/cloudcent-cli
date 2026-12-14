@@ -17,6 +17,7 @@ import (
 	"github.com/OverloadBlitz/cloudcent-cli/internal/api"
 	"github.com/OverloadBlitz/cloudcent-cli/internal/estimate"
 	internalpulumi "github.com/OverloadBlitz/cloudcent-cli/internal/pulumi"
+	pulumires "github.com/OverloadBlitz/cloudcent-cli/internal/pulumi/resources"
 	"github.com/charmbracelet/lipgloss"
 	pulumidiag "github.com/pulumi/pulumi/sdk/v3/go/common/diag"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/diag/colors"
@@ -45,6 +46,7 @@ var pulumiEstimateBaseline string
 var pulumiEstimateMaxIncrease float64
 var pulumiEstimateMaxIncreasePct float64
 var pulumiEstimateNoFail bool
+var pulumiEstimateFailOnUnpriced bool
 
 var pulumiEstimateCmd = &cobra.Command{
 	Use:   "estimate [path]",
@@ -76,6 +78,7 @@ func init() {
 	pulumiEstimateCmd.Flags().Float64Var(&pulumiEstimateMaxIncrease, "max-increase", 0, "Fail if the cost increase over --baseline exceeds this amount (USD)")
 	pulumiEstimateCmd.Flags().Float64Var(&pulumiEstimateMaxIncreasePct, "max-increase-pct", 0, "Fail if the cost increase over --baseline exceeds this percentage")
 	pulumiEstimateCmd.Flags().BoolVar(&pulumiEstimateNoFail, "no-fail", false, "Report guardrail breaches but always exit 0 (warn-only mode)")
+	pulumiEstimateCmd.Flags().BoolVar(&pulumiEstimateFailOnUnpriced, "fail-on-unpriced", false, "Fail if any resource could not be priced (its cost is missing from the total)")
 }
 
 // pulumiYAML is the minimal subset of Pulumi.yaml we need.
@@ -298,7 +301,7 @@ func runPulumiEstimate(cmd *cobra.Command, args []string) error {
 	resources := srv.Collector.Resources
 	if len(resources) == 0 {
 		logf("No resources detected.\n")
-		return nil
+		return finishPulumiEstimate(cmd, nil, jsonMode)
 	}
 
 	// Load metadata for data-driven resource decoding.
@@ -327,7 +330,7 @@ func runPulumiEstimate(cmd *cobra.Command, args []string) error {
 
 	if len(decodedResources) == 0 {
 		logf("No resources detected.\n")
-		return nil
+		return finishPulumiEstimate(cmd, nil, jsonMode)
 	}
 
 	// Parse --usage flags into a map: resource-name → monthly quantity.
@@ -341,7 +344,12 @@ func runPulumiEstimate(cmd *cobra.Command, args []string) error {
 	if estimateError != nil {
 		return fmt.Errorf("estimating resources: %w", estimateError)
 	}
+	return finishPulumiEstimate(cmd, estimatedResources, jsonMode)
+}
 
+// finishPulumiEstimate prints the results and judges the guardrail. It runs with no results too,
+// so -o json always writes a document (a CI baseline or comment step can read).
+func finishPulumiEstimate(cmd *cobra.Command, estimatedResources []pulumires.EstimateResult, jsonMode bool) error {
 	// Build the guardrail config from flags. Float flags default to 0, so we use
 	// Changed() to distinguish "not set" from an explicit 0.
 	guardrailCfg, err := buildGuardrailConfig(cmd)
@@ -359,7 +367,9 @@ func runPulumiEstimate(cmd *cobra.Command, args []string) error {
 	if jsonMode {
 		estimate.PrintResultsJSONWithGuardrail(estimatedResources, guardrail)
 	} else {
-		estimate.PrintResults(estimatedResources)
+		if len(estimatedResources) > 0 {
+			estimate.PrintResults(estimatedResources)
+		}
 		if guardrail != nil {
 			printGuardrailVerdict(*guardrail)
 		}
@@ -392,6 +402,7 @@ func buildGuardrailConfig(cmd *cobra.Command) (estimate.GuardrailConfig, error) 
 		v := pulumiEstimateMaxIncreasePct
 		cfg.MaxIncreasePct = &v
 	}
+	cfg.FailOnUnpriced = pulumiEstimateFailOnUnpriced
 
 	if strings.TrimSpace(pulumiEstimateBaseline) != "" {
 		baseline, err := readBaselineMonthlyTotal(pulumiEstimateBaseline)
@@ -435,6 +446,10 @@ func printGuardrailVerdict(g estimate.GuardrailResult) {
 	if g.Passed {
 		st := lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E")).Bold(true)
 		fmt.Fprintln(os.Stderr, st.Render(fmt.Sprintf("✓ GUARDRAIL PASSED — monthly $%.2f", g.MonthlyTotal)))
+		if g.Unpriced > 0 {
+			warn := lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B"))
+			fmt.Fprintln(os.Stderr, warn.Render(fmt.Sprintf("  %d resource(s) could not be priced and are not in this total (--fail-on-unpriced fails on this)", g.Unpriced)))
+		}
 		return
 	}
 	st := lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Bold(true)

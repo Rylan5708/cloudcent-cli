@@ -8,7 +8,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const Version = "0.0.3-beta"
+// Version is a var, not a const: release builds stamp it with -ldflags -X, which skips constants.
+var Version = "0.0.3-beta"
 
 var rootCmd = &cobra.Command{
 	Use:     "cloudcent",
