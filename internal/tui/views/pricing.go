@@ -131,7 +131,8 @@ type PricingView struct {
 	Height           int
 }
 
-// PricingOptions mirrors the Rust PricingOptions struct.
+// PricingOptions feeds the builder's suggestions. A product option is "<provider> <product>"
+// ("aws Compute Instance"); its regions and attributes fill in once the product's facets load.
 type PricingOptions struct {
 	Products        []string
 	Regions         []string
@@ -139,38 +140,174 @@ type PricingOptions struct {
 	ProductAttrs    map[string][]string
 	AttributeValues map[string]map[string][]string
 	ProductGroups   map[string]uint64
+	// ProductNames maps each product option to its product's name.
+	ProductNames    map[string]string
+	providerRegions map[string][]string
+	facets          map[string]facetsState
 }
 
-// ProcessMetadata builds PricingOptions from API metadata.
-func ProcessMetadata(meta *api.MetadataResponse) *PricingOptions {
-	products := make([]string, 0, len(meta.ProductRegions))
-	for k := range meta.ProductRegions {
-		products = append(products, k)
+type facetsState int
+
+const (
+	facetsLoading facetsState = iota + 1
+	facetsLoaded
+)
+
+// NewPricingOptions builds the options from GET /pricing/products and the metadata's
+// provider_regions. One group per product, so the builder offers only that product's other providers.
+func NewPricingOptions(meta *api.MetadataResponse, products *api.ProductsResponse) *PricingOptions {
+	o := &PricingOptions{
+		ProductRegions:  map[string][]string{},
+		ProductAttrs:    map[string][]string{},
+		AttributeValues: map[string]map[string][]string{},
+		ProductGroups:   map[string]uint64{},
+		ProductNames:    map[string]string{},
+		providerRegions: map[string][]string{},
+		facets:          map[string]facetsState{},
 	}
-	sort.Strings(products)
+	if meta != nil && meta.ProviderRegions != nil {
+		o.providerRegions = meta.ProviderRegions
+	}
+	group := uint64(0)
+	add := func(name string, providers []string) {
+		group++
+		for _, provider := range providers {
+			key := provider + " " + name
+			o.Products = append(o.Products, key)
+			o.ProductGroups[key] = group
+			o.ProductNames[key] = name
+			o.ProductRegions[key] = o.providerRegions[provider]
+		}
+	}
+	if products != nil {
+		for _, c := range products.Categories {
+			for _, p := range c.Products {
+				add(p.Name, p.Providers)
+			}
+		}
+	}
 
 	regionSet := map[string]struct{}{}
-	for _, regs := range meta.ProductRegions {
+	for _, regs := range o.providerRegions {
 		for _, r := range regs {
 			if r != "" {
 				regionSet[r] = struct{}{}
 			}
 		}
 	}
-	regions := make([]string, 0, len(regionSet))
 	for r := range regionSet {
-		regions = append(regions, r)
+		o.Regions = append(o.Regions, r)
 	}
-	sort.Strings(regions)
+	sort.Strings(o.Regions)
+	return o
+}
 
-	return &PricingOptions{
-		Products:        products,
-		Regions:         regions,
-		ProductRegions:  meta.ProductRegions,
-		ProductAttrs:    meta.ProductAttrs,
-		AttributeValues: meta.AttributeValues,
-		ProductGroups:   meta.ProductGroups,
+// AddFacets narrows a product's options to the regions and attributes its facets list.
+func (o *PricingOptions) AddFacets(f *api.FacetsResponse) {
+	o.facets[f.Product] = facetsLoaded
+	keys := make([]string, 0, len(f.Attributes))
+	values := map[string][]string{}
+	for _, a := range f.Attributes {
+		keys = append(keys, a.Key)
+		for _, v := range a.Values {
+			values[a.Key] = append(values[a.Key], v.Value)
+		}
 	}
+	productRegions := map[string]struct{}{}
+	for _, r := range f.Regions {
+		productRegions[r] = struct{}{}
+	}
+	for key, name := range o.ProductNames {
+		if name != f.Product {
+			continue
+		}
+		provider, _, _ := strings.Cut(key, " ")
+		var regions []string
+		for _, r := range o.providerRegions[provider] {
+			if _, ok := productRegions[r]; ok {
+				regions = append(regions, r)
+			}
+		}
+		if len(regions) == 0 {
+			regions = f.Regions
+		}
+		o.ProductRegions[key] = regions
+		o.ProductAttrs[key] = keys
+		o.AttributeValues[key] = values
+	}
+}
+
+// FacetsFailed lets a product's facets be requested again.
+func (o *PricingOptions) FacetsFailed(product string) {
+	delete(o.facets, product)
+}
+
+// FacetsNeeded returns the selected products whose facets have not been requested, marking them requested.
+func (v *PricingView) FacetsNeeded() []string {
+	if v.Options == nil {
+		return nil
+	}
+	var names []string
+	for _, tag := range v.CommandBuilder.ProductTags {
+		name, ok := v.Options.ProductNames[tag]
+		if !ok || v.Options.facets[name] != 0 {
+			continue
+		}
+		v.Options.facets[name] = facetsLoading
+		names = append(names, name)
+	}
+	return names
+}
+
+// searchLimit is how many rows one TUI query fetches; the results pane pages through them locally.
+const searchLimit = api.MaxSearchLimit
+
+var knownProviders = map[string]bool{"aws": true, "azure": true, "gcp": true, "oci": true}
+
+// SearchParams turns the builder's tags into one search: a single product, the providers of its tags.
+func (v *PricingView) SearchParams() (api.SearchParams, error) {
+	b := v.CommandBuilder
+	p := api.SearchParams{Regions: append([]string{}, b.RegionTags...), Limit: searchLimit}
+	seen := map[string]bool{}
+	var names []string
+	for _, tag := range b.ProductTags {
+		name, provider := tag, ""
+		if v.Options != nil {
+			if n, ok := v.Options.ProductNames[tag]; ok {
+				name = n
+				provider, _, _ = strings.Cut(tag, " ")
+			}
+		}
+		if provider == "" {
+			// A tag saved before products were unified, or typed: "<provider> <product>" or just the product.
+			if first, rest, ok := strings.Cut(tag, " "); ok && knownProviders[strings.ToLower(first)] {
+				name, provider = rest, strings.ToLower(first)
+			}
+		}
+		if !seen[strings.ToLower(name)] {
+			seen[strings.ToLower(name)] = true
+			names = append(names, name)
+		}
+		if provider != "" {
+			p.Providers = append(p.Providers, provider)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return p, fmt.Errorf("pick a product first")
+	case 1:
+		p.Product = names[0]
+	default:
+		return p, fmt.Errorf("pick one product at a time (got %s)", strings.Join(names, ", "))
+	}
+	for _, tag := range b.AttributeTags {
+		if k, val, ok := strings.Cut(tag, "="); ok && k != "" && val != "" {
+			p.Attrs = append(p.Attrs, [2]string{strings.ToLower(k), val})
+		}
+	}
+	var err error
+	p.MinPrice, p.MaxPrice, err = api.ParsePriceFilters(b.PriceTags)
+	return p, err
 }
 
 // pricingSplitThreshold is the max number of prices before a two-column layout.
@@ -706,6 +843,8 @@ func ConvertResponse(resp *api.PricingAPIResponse) []PricingDisplayItem {
 			option := ""
 			if p.PurchaseOption != nil {
 				option = *p.PurchaseOption
+			} else if p.OfferingClass != nil {
+				option = *p.OfferingClass
 			}
 			year := ""
 			if p.Year != nil {

@@ -3,6 +3,7 @@ package estimate
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // GuardrailConfig holds the thresholds a cost estimate is judged against. All
@@ -20,12 +21,15 @@ type GuardrailConfig struct {
 	MaxIncrease *float64
 	// MaxIncreasePct is the largest allowed percentage increase over Baseline.
 	MaxIncreasePct *float64
+	// FailOnUnpriced breaches when any resource could not be priced, since its cost is missing
+	// from the monthly total the other checks judge.
+	FailOnUnpriced bool
 }
 
 // Enabled reports whether any threshold is configured. When false the guardrail
 // only reports numbers and never fails.
 func (c GuardrailConfig) Enabled() bool {
-	return c.Budget != nil || c.MaxIncrease != nil || c.MaxIncreasePct != nil
+	return c.Budget != nil || c.MaxIncrease != nil || c.MaxIncreasePct != nil || c.FailOnUnpriced
 }
 
 // GuardrailResult is the machine-readable verdict embedded in JSON output and
@@ -37,6 +41,8 @@ type GuardrailResult struct {
 	Baseline     *float64 `json:"baseline,omitempty"`
 	Delta        *float64 `json:"delta,omitempty"`
 	DeltaPct     *float64 `json:"delta_pct,omitempty"`
+	// Unpriced counts resources missing from MonthlyTotal because they could not be priced.
+	Unpriced int `json:"unpriced"`
 	// Breaches lists human-readable reasons the guardrail failed. Empty when passed.
 	Breaches []string `json:"breaches,omitempty"`
 }
@@ -53,6 +59,14 @@ func EvaluateGuardrail(totals JSONTotals, cfg GuardrailConfig) GuardrailResult {
 		MonthlyTotal: monthly,
 		Budget:       cfg.Budget,
 		Baseline:     cfg.Baseline,
+		Unpriced:     totals.Unpriced,
+	}
+
+	if cfg.FailOnUnpriced && totals.Unpriced > 0 {
+		res.Passed = false
+		res.Breaches = append(res.Breaches,
+			fmt.Sprintf("%d resource(s) could not be priced and are missing from the total: %s",
+				totals.Unpriced, summarizeNames(totals.UnpricedNames, 5)))
 	}
 
 	// Absolute budget cap.
@@ -99,4 +113,12 @@ func EvaluateGuardrail(totals JSONTotals, cfg GuardrailConfig) GuardrailResult {
 	}
 
 	return res
+}
+
+// summarizeNames joins up to max names, noting how many more there are.
+func summarizeNames(names []string, max int) string {
+	if len(names) <= max {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s, ...and %d more", strings.Join(names[:max], ", "), len(names)-max)
 }

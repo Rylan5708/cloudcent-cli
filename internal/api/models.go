@@ -88,6 +88,7 @@ type Price struct {
 	Year               *AttrValue  `json:"year,omitempty"`
 	Unit               *string     `json:"unit,omitempty"`
 	PurchaseOption     *string     `json:"purchaseOption,omitempty"`
+	OfferingClass      *string     `json:"offeringClass,omitempty"` // AWS reserved cards name their purchase option this way
 	InterruptionMaxPct *AttrValue  `json:"interruptionMaxPct,omitempty"`
 }
 
@@ -102,7 +103,7 @@ type PricingItem struct {
 	MaxPrice   *AttrValue            `json:"maxPrice,omitempty"`
 }
 
-// PricingAPIResponse is the top-level response from POST /pricing.
+// PricingAPIResponse is a page of pricing rows as the TUI and its history cache keep them.
 type PricingAPIResponse struct {
 	Data  []PricingItem `json:"data"`
 	Total int64         `json:"total"`
@@ -111,12 +112,6 @@ type PricingAPIResponse struct {
 // BatchPricingApiResponse is the top-level response from POST /pricing/batch.
 // The API returns a JSON object keyed by product (e.g. {"ec2": [...]}).
 type BatchPricingApiResponse map[string][]PricingItem
-
-// PricingRequest is the POST body for /pricing.
-type PricingRequest struct {
-	Attrs  map[string]string `json:"attrs"`
-	Prices []string          `json:"prices"`
-}
 
 type BatchPricingRequestItem struct {
 	Provider string            `json:"provider"`
@@ -130,14 +125,12 @@ type BatchPricingRequest struct {
 	Requests []BatchPricingRequestItem `json:"requests"`
 }
 
-// MetadataResponse is the response from GET /pricing/metadata.
+// MetadataResponse is the response from GET /pricing/metadata. Products and their attributes
+// come from GET /pricing/products and /pricing/facets instead.
 type MetadataResponse struct {
-	ProductRegions  map[string][]string            `json:"product_regions"`
-	ProductAttrs    map[string][]string            `json:"product_attrs"`
-	AttributeValues map[string]map[string][]string `json:"attribute_values"`
-	ProductGroups   map[string]uint64              `json:"product_groups"`
-	PulumiResources map[string]PulumiResourceDef   `json:"pulumi_resources"`
-	FreeTypes       []string                       `json:"free_types"`
+	ProviderRegions map[string][]string          `json:"provider_regions"`
+	PulumiResources map[string]PulumiResourceDef `json:"pulumi_resources"`
+	FreeTypes       []string                     `json:"free_types"`
 }
 
 // PulumiResourceDef describes how to decode a Pulumi resource type for pricing.
@@ -152,74 +145,4 @@ type PulumiAttrMapping struct {
 	Input   string            `json:"input,omitempty"`   // Pulumi input property name (supports dot-path like "sku.name")
 	Default string            `json:"default,omitempty"` // fallback value when input is missing
 	Map     map[string]string `json:"map,omitempty"`     // optional value translation (e.g. "postgres" → "PostgreSQL")
-}
-
-// GenerateTokenResponse is the response from POST /api/auth/generate-token.
-type GenerateTokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	ExchangeCode string `json:"exchange_code"`
-}
-
-func (g *GenerateTokenResponse) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		AccessToken  string `json:"access_token"`
-		Token        string `json:"token"`
-		ExchangeCode string `json:"exchange_code"`
-		ExchangeID   string `json:"exchange_id"`
-		ExchangeId2  string `json:"exchangeId"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw.AccessToken != "" {
-		g.AccessToken = raw.AccessToken
-	} else {
-		g.AccessToken = raw.Token
-	}
-	if raw.ExchangeCode != "" {
-		g.ExchangeCode = raw.ExchangeCode
-	} else if raw.ExchangeID != "" {
-		g.ExchangeCode = raw.ExchangeID
-	} else {
-		g.ExchangeCode = raw.ExchangeId2
-	}
-	return nil
-}
-
-// ExchangeResponse is the response from POST /api/auth/exchange.
-type ExchangeResponse struct {
-	Status *string `json:"status,omitempty"`
-	CliID  *string `json:"cli_id,omitempty"`
-	APIKey *string `json:"api_key,omitempty"`
-}
-
-func (e *ExchangeResponse) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Status  string `json:"status"`
-		CliID   string `json:"cli_id"`
-		CliId2  string `json:"cliId"`
-		APIKey  string `json:"api_key"`
-		APIKey2 string `json:"apiKey"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw.Status != "" {
-		e.Status = &raw.Status
-	}
-	cliID := raw.CliID
-	if cliID == "" {
-		cliID = raw.CliId2
-	}
-	if cliID != "" {
-		e.CliID = &cliID
-	}
-	apiKey := raw.APIKey
-	if apiKey == "" {
-		apiKey = raw.APIKey2
-	}
-	if apiKey != "" {
-		e.APIKey = &apiKey
-	}
-	return nil
 }

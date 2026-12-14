@@ -47,6 +47,10 @@ inputs:
     description: "Fail the workflow step when a guardrail threshold is breached. Set false for warn-only."
     required: false
     default: "true"
+  fail-on-unpriced:
+    description: "Count a resource cloudcent could not price as a guardrail breach (its cost is missing from the total)."
+    required: false
+    default: "false"
   install-pulumi:
     description: "Install the Pulumi CLI (required for Pulumi projects unless already on PATH)."
     required: false
@@ -183,6 +187,7 @@ runs:
         BASELINE_AVAILABLE: ${{ steps.baseline.outputs.available }}
         BASELINE_PATH: ${{ steps.baseline.outputs.path }}
         FAIL_ON_BREACH: ${{ inputs.fail-on-breach }}
+        FAIL_ON_UNPRICED: ${{ inputs.fail-on-unpriced }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_USAGE: ${{ inputs.usage }}
         INPUT_MODEL: ${{ inputs.model }}
@@ -203,6 +208,7 @@ runs:
           [ -n "$MAX_INCREASE" ] && ARGS+=(--max-increase "$MAX_INCREASE")
           [ -n "$MAX_INCREASE_PCT" ] && ARGS+=(--max-increase-pct "$MAX_INCREASE_PCT")
         fi
+        [ "$FAIL_ON_UNPRICED" = "true" ] && ARGS+=(--fail-on-unpriced)
         [ "$FAIL_ON_BREACH" != "true" ] && ARGS+=(--no-fail)
 
         mapfile -d '' EXTRA < <(build_flags --config "$INPUT_CONFIG"; build_flags --usage "$INPUT_USAGE"; build_flags --model "$INPUT_MODEL")

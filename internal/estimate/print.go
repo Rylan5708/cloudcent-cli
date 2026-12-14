@@ -60,6 +60,9 @@ type JSONTotals struct {
 	MonthlyHourly string `json:"monthly_hourly"`
 	MonthlyUsage  string `json:"monthly_usage,omitempty"`
 	MonthlyTotal  string `json:"monthly_total"`
+	// Unpriced counts resources the estimate could not price; they are not in the totals.
+	Unpriced      int      `json:"unpriced"`
+	UnpricedNames []string `json:"unpriced_names,omitempty"`
 }
 
 // JSONOutput is the top-level JSON structure.
@@ -77,7 +80,15 @@ func ComputeTotals(results []resources.EstimateResult) JSONTotals {
 	totalHourly := decimal.Zero
 	totalUsageMonthly := decimal.Zero
 
+	var unpriced []string
 	for _, r := range results {
+		if r.StatusMsg == StatusUnsupported {
+			name := r.ResourceName
+			if r.SubLabel != "" {
+				name += "/" + r.SubLabel
+			}
+			unpriced = append(unpriced, name)
+		}
 		if r.EffectiveRate.IsPositive() {
 			totalHourly = totalHourly.Add(r.EffectiveRate)
 		}
@@ -94,6 +105,8 @@ func ComputeTotals(results []resources.EstimateResult) JSONTotals {
 		MonthlyHourly: monthly.String(),
 		MonthlyUsage:  totalUsageMonthly.String(),
 		MonthlyTotal:  monthlyTotal.String(),
+		Unpriced:      len(unpriced),
+		UnpricedNames: unpriced,
 	}
 }
 

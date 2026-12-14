@@ -5,7 +5,6 @@ go 1.26
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
-	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/pulumi/pulumi/sdk/v3 v3.230.0
 	github.com/sahilm/fuzzy v0.1.1
 	github.com/shopspring/decimal v1.4.0

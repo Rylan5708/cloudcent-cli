@@ -64,6 +64,10 @@ def main():
     if budget is not None:
         lines.append(f"**Budget:** {money(budget)}")
 
+    unpriced = totals.get("unpriced") or 0
+    if unpriced:
+        lines.append(f"**Not priced:** {unpriced} resource(s), not included in the total")
+
     breaches = guardrail.get("breaches") or []
     if breaches:
         lines += ["", "**Breaches:**"]

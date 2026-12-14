@@ -13,42 +13,45 @@ import (
 	"github.com/OverloadBlitz/cloudcent-cli/internal/tui/views"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/pkg/browser"
 )
 
 // ViewMode tracks which view is active.
 type ViewMode int
 
 const (
-	ViewModeInitAuth ViewMode = iota
+	ViewModeSetup ViewMode = iota // first run: no metadata downloaded yet
 	ViewModePricing
 	ViewModeHistory
 	ViewModeSettings
 )
 
-// AuthState tracks the auth onboarding flow.
-type AuthState int
+// SetupState tracks the first-run metadata download.
+type SetupState int
 
 const (
-	AuthStatePrompt  AuthState = iota
-	AuthStateWaiting           // browser opened, polling
-	AuthStateLoading           // downloading metadata
-	AuthStateError
+	SetupStatePrompt  SetupState = iota
+	SetupStateLoading            // downloading metadata
+	SetupStateError
 )
 
 // ── Messages ─────────────────────────────────────────────────────────────────
-
-type authResultMsg struct {
-	cliID  string
-	apiKey string
-	err    error
-}
 
 type metadataReadyMsg struct{ err error }
 
 type pricingResultMsg struct {
 	resp *api.PricingAPIResponse
 	err  error
+}
+
+type productsResultMsg struct {
+	resp *api.ProductsResponse
+	err  error
+}
+
+type facetsResultMsg struct {
+	product string
+	resp    *api.FacetsResponse
+	err     error
 }
 
 type tickMsg struct{}
@@ -60,12 +63,15 @@ type App struct {
 	width   int
 	height  int
 
-	viewMode  ViewMode
-	authState AuthState
-	errorMsg  string
+	viewMode   ViewMode
+	setupState SetupState
+	errorMsg   string
 
 	client *api.Client
 	db     *db.DB
+	meta   *api.MetadataResponse
+	// startupCmd is the product fetch NewApp starts, run by Init.
+	startupCmd tea.Cmd
 
 	pricingView  *views.PricingView
 	historyView  *views.HistoryView
@@ -80,21 +86,15 @@ type App struct {
 	loadingFrame       int
 	metadataRefreshMsg string
 	refreshMsgFrames   int
-
-	// token info for auth polling
-	exchangeCode string
 }
 
 func NewApp(version string) (*App, error) {
-	client, err := api.New()
-	if err != nil {
-		return nil, err
-	}
+	client := api.New()
 
 	database, _ := db.New() // non-fatal
 
-	viewMode := ViewModeInitAuth
-	if client.IsInitialized() {
+	viewMode := ViewModeSetup
+	if _, err := api.LoadMetadataFromFile(); err == nil {
 		viewMode = ViewModePricing
 	}
 
@@ -105,32 +105,41 @@ func NewApp(version string) (*App, error) {
 		client:       client,
 		db:           database,
 		viewMode:     viewMode,
-		authState:    AuthStatePrompt,
+		setupState:   SetupStatePrompt,
 		pricingView:  views.NewPricingView(0, 0),
 		historyView:  views.NewHistoryView(0, 0),
 		settingsView: views.NewSettingsView(0, 0),
 	}
 
 	if viewMode == ViewModePricing {
-		app.loadMetadataIntoView()
+		app.startupCmd = app.loadMetadataIntoView()
 	}
-
 	return app, nil
 }
 
-func (a *App) loadMetadataIntoView() {
+// loadMetadataIntoView reads the downloaded metadata and asks the API for the product list; the
+// builder's suggestions appear once that arrives. Call it on the App that is kept: Init's receiver is a copy.
+func (a *App) loadMetadataIntoView() tea.Cmd {
 	meta, err := api.LoadMetadataFromFile()
 	if err != nil {
-		return
+		return nil
 	}
-	opts := views.ProcessMetadata(meta)
-	a.pricingView.Options = opts
-	a.pricingView.UpdateSuggestions()
+	a.meta = meta
+	return fetchProductsCmd(a.client)
+}
+
+// facetsCmd fetches the facets of newly selected products, for their region and attribute suggestions.
+func (a App) facetsCmd() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, name := range a.pricingView.FacetsNeeded() {
+		cmds = append(cmds, fetchFacetsCmd(a.client, name))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Init implements tea.Model.
 func (a App) Init() tea.Cmd {
-	return tickCmd()
+	return tea.Batch(tickCmd(), a.startupCmd)
 }
 
 func tickCmd() tea.Cmd {
@@ -165,43 +174,49 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return a.handleKey(msg)
 
-	case authResultMsg:
-		if msg.err != nil {
-			a.errorMsg = msg.err.Error()
-			a.authState = AuthStateError
-			return a, nil
-		}
-		cfg := &config.Config{CliID: msg.cliID, APIKey: &msg.apiKey}
-		if err := a.client.SaveConfig(cfg); err != nil {
-			a.errorMsg = err.Error()
-			a.authState = AuthStateError
-			return a, nil
-		}
-		a.authState = AuthStateLoading
-		a.loadingFrame = 0
-		return a, downloadMetadataCmd(a.client)
-
 	case metadataReadyMsg:
 		if msg.err != nil {
-			if a.viewMode == ViewModeInitAuth {
+			if a.viewMode == ViewModeSetup {
 				a.errorMsg = msg.err.Error()
-				a.authState = AuthStateError
+				a.setupState = SetupStateError
 			} else {
 				a.metadataRefreshMsg = "Refresh Error: " + msg.err.Error()
 				a.refreshMsgFrames = 120
-				a.authState = AuthStatePrompt
+				a.setupState = SetupStatePrompt
 			}
 			return a, nil
 		}
-		a.loadMetadataIntoView()
-		if a.viewMode == ViewModeInitAuth {
+		cmd := a.loadMetadataIntoView()
+		if a.viewMode == ViewModeSetup {
 			a.viewMode = ViewModePricing
-			a.authState = AuthStatePrompt
+			a.setupState = SetupStatePrompt
 		} else {
 			a.metadataRefreshMsg = "Refresh Succeeded"
 			a.refreshMsgFrames = 40
-			a.authState = AuthStatePrompt
+			a.setupState = SetupStatePrompt
 		}
+		return a, cmd
+
+	case productsResultMsg:
+		if msg.err != nil {
+			a.pricingView.ErrorMessage = "Could not load products: " + msg.err.Error()
+			return a, nil
+		}
+		a.pricingView.Options = views.NewPricingOptions(a.meta, msg.resp)
+		a.pricingView.UpdateSuggestions()
+		return a, a.facetsCmd()
+
+	case facetsResultMsg:
+		if a.pricingView.Options == nil {
+			return a, nil
+		}
+		if msg.err != nil {
+			a.pricingView.Options.FacetsFailed(msg.product)
+			a.pricingView.ErrorMessage = "Could not load filters for " + msg.product + ": " + msg.err.Error()
+			return a, nil
+		}
+		a.pricingView.Options.AddFacets(msg.resp)
+		a.pricingView.UpdateSuggestions()
 
 	case pricingResultMsg:
 		a.pricingView.Loading = false
@@ -238,14 +253,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	if a.viewMode == ViewModeInitAuth {
-		return a.handleInitAuthKey(key)
+	if a.viewMode == ViewModeSetup {
+		return a.handleSetupKey(key)
 	}
 
 	// F3: refresh metadata from any view
 	if key == "f3" {
-		if a.authState != AuthStateLoading {
-			a.authState = AuthStateLoading
+		if a.setupState != SetupStateLoading {
+			a.setupState = SetupStateLoading
 			a.loadingFrame = 0
 			a.metadataRefreshMsg = "Refreshing metadata..."
 			a.refreshMsgFrames = 60
@@ -257,10 +272,12 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch a.viewMode {
 	case ViewModePricing:
 		event := a.pricingView.HandleKey(key)
-		return a.handlePricingEvent(event)
+		m, cmd := a.handlePricingEvent(event)
+		return m, tea.Batch(cmd, a.facetsCmd())
 	case ViewModeHistory:
 		event, idx := a.historyView.HandleKey(key)
-		return a.handleHistoryEvent(event, idx)
+		m, cmd := a.handleHistoryEvent(event, idx)
+		return m, tea.Batch(cmd, a.facetsCmd())
 	case ViewModeSettings:
 		event := a.settingsView.HandleKey(key)
 		return a.handleSettingsEvent(event)
@@ -268,32 +285,25 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
-func (a App) handleInitAuthKey(key string) (tea.Model, tea.Cmd) {
-	switch a.authState {
-	case AuthStatePrompt:
+func (a App) handleSetupKey(key string) (tea.Model, tea.Cmd) {
+	switch a.setupState {
+	case SetupStatePrompt:
 		switch key {
 		case "enter":
-			a.authState = AuthStateWaiting
-			return a, startAuthCmd(a.client)
+			a.setupState = SetupStateLoading
+			a.loadingFrame = 0
+			return a, downloadMetadataCmd(a.client)
 		case "esc", "ctrl+c", "q":
 			return a, tea.Quit
 		}
-	case AuthStateWaiting:
-		switch key {
-		case "esc", "ctrl+c":
-			return a, tea.Quit
-		case "r", "R":
-			a.authState = AuthStateWaiting
-			return a, startAuthCmd(a.client)
-		}
-	case AuthStateLoading:
+	case SetupStateLoading:
 		if key == "esc" || key == "ctrl+c" {
 			return a, tea.Quit
 		}
-	case AuthStateError:
+	case SetupStateError:
 		switch key {
 		case "enter":
-			a.authState = AuthStatePrompt
+			a.setupState = SetupStatePrompt
 			a.errorMsg = ""
 		case "esc", "ctrl+c":
 			return a, tea.Quit
@@ -419,6 +429,11 @@ func (a App) submitPricingQuery() (tea.Model, tea.Cmd) {
 	if a.pricingView.Loading {
 		return a, nil
 	}
+	params, err := a.pricingView.SearchParams()
+	if err != nil {
+		a.pricingView.ErrorMessage = err.Error()
+		return a, nil
+	}
 	b := &a.pricingView.CommandBuilder
 	products := append([]string{}, b.ProductTags...)
 	regions := append([]string{}, b.RegionTags...)
@@ -437,7 +452,7 @@ func (a App) submitPricingQuery() (tea.Model, tea.Cmd) {
 	a.pricingView.Loading = true
 	a.pricingView.ErrorMessage = ""
 
-	return a, fetchPricingCmd(a.client, products, regions, attrsMap, prices)
+	return a, fetchPricingCmd(a.client, params)
 }
 
 // View implements tea.Model.
@@ -459,8 +474,8 @@ func (a App) View() string {
 
 	var content string
 	switch a.viewMode {
-	case ViewModeInitAuth:
-		content = a.renderInitAuth()
+	case ViewModeSetup:
+		content = a.renderSetup()
 	case ViewModePricing:
 		a.pricingView.Height = effectiveHeight
 		content = a.pricingView.Render(true, a.version)
@@ -474,8 +489,8 @@ func (a App) View() string {
 		content = a.historyView.Render(true, cacheCount, cacheBytes, cachePath, a.version)
 	case ViewModeSettings:
 		a.settingsView.Height = effectiveHeight
-		configPath, _ := config.Path()
-		content = a.settingsView.Render(true, a.client.Config, configPath, a.version)
+		dataDir, _ := config.Dir()
+		content = a.settingsView.Render(true, api.APIBaseURL, dataDir, a.version)
 	}
 
 	if a.metadataRefreshMsg != "" {
@@ -493,32 +508,25 @@ func (a App) View() string {
 	return lipgloss.Place(a.width, a.height, lipgloss.Left, lipgloss.Top, content)
 }
 
-func (a App) renderInitAuth() string {
+func (a App) renderSetup() string {
 	spinners := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"}
 	spinner := spinners[a.loadingFrame%len(spinners)]
 
 	var content string
-	switch a.authState {
-	case AuthStatePrompt:
+	switch a.setupState {
+	case SetupStatePrompt:
 		content = lipgloss.NewStyle().Foreground(lipgloss.Color("7")).Render(
-			fmt.Sprintf("\nWelcome! CloudCent requires a free API Key.\n\nPress %s to authenticate in browser...\n(Or press %s to quit)",
+			fmt.Sprintf("\nWelcome! CloudCent needs its pricing metadata first.\n\nPress %s to download it...\n(Or press %s to quit)",
 				lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true).Render("Enter"),
 				lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Render("Esc"),
 			))
-	case AuthStateWaiting:
-		content = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true).Render(
-			fmt.Sprintf("\n%s Waiting for browser authorization...\n\nA browser window should have opened.\nPlease complete the verification there.\n\nPress %s to cancel  %s to retry",
-				spinner,
-				lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Render("Esc"),
-				lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true).Render("r"),
-			))
-	case AuthStateLoading:
+	case SetupStateLoading:
 		content = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true).Render(
 			fmt.Sprintf("\n%s  Loading metadata...\n\nPlease wait while we download pricing data.",
 				spinner))
-	case AuthStateError:
+	case SetupStateError:
 		content = fmt.Sprintf("\n%s\n\n%s\n\nPress %s to retry or %s to quit",
-			lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true).Render("[ERROR] Authentication Failed"),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true).Render("[ERROR] Metadata Download Failed"),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("7")).Render(a.errorMsg),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true).Render("Enter"),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Render("Esc"),
@@ -537,34 +545,6 @@ func (a App) renderInitAuth() string {
 
 // ── Commands (async) ──────────────────────────────────────────────────────────
 
-func startAuthCmd(client *api.Client) tea.Cmd {
-	return func() tea.Msg {
-		tokenResp, err := client.GenerateToken()
-		if err != nil {
-			return authResultMsg{err: err}
-		}
-
-		authURL := fmt.Sprintf("%s?token=%s&exchange=%s", api.CLIBaseURL, tokenResp.AccessToken, tokenResp.ExchangeCode)
-		browser.OpenURL(authURL)
-
-		const maxAttempts = 150
-		for i := 0; i < maxAttempts; i++ {
-			time.Sleep(2 * time.Second)
-			resp, err := client.ExchangeToken(tokenResp.ExchangeCode)
-			if err != nil {
-				continue
-			}
-			if resp.CliID != nil && resp.APIKey != nil {
-				return authResultMsg{cliID: *resp.CliID, apiKey: *resp.APIKey}
-			}
-			if resp.Status != nil && *resp.Status == "expired" {
-				return authResultMsg{err: fmt.Errorf("authentication token expired")}
-			}
-		}
-		return authResultMsg{err: fmt.Errorf("authentication timed out")}
-	}
-}
-
 func downloadMetadataCmd(client *api.Client) tea.Cmd {
 	return func() tea.Msg {
 		err := client.DownloadMetadataGz()
@@ -572,10 +552,27 @@ func downloadMetadataCmd(client *api.Client) tea.Cmd {
 	}
 }
 
-func fetchPricingCmd(client *api.Client, products, regions []string, attrs map[string]string, prices []string) tea.Cmd {
+func fetchPricingCmd(client *api.Client, params api.SearchParams) tea.Cmd {
 	return func() tea.Msg {
-		resp, err := client.FetchPricing(products, regions, attrs, prices)
-		return pricingResultMsg{resp: resp, err: err}
+		resp, err := client.SearchPricing(params)
+		if err != nil {
+			return pricingResultMsg{err: err}
+		}
+		return pricingResultMsg{resp: resp.AsPricingResponse()}
+	}
+}
+
+func fetchProductsCmd(client *api.Client) tea.Cmd {
+	return func() tea.Msg {
+		resp, err := client.FetchProducts()
+		return productsResultMsg{resp: resp, err: err}
+	}
+}
+
+func fetchFacetsCmd(client *api.Client, product string) tea.Cmd {
+	return func() tea.Msg {
+		resp, err := client.FetchFacets(product)
+		return facetsResultMsg{product: product, resp: resp, err: err}
 	}
 }
 

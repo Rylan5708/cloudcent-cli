@@ -8,7 +8,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const Version = "0.0.3-beta"
+// Version is a var, not a const: release builds stamp it with -ldflags -X, which skips constants.
+var Version = "0.0.3-beta"
 
 var rootCmd = &cobra.Command{
 	Use:     "cloudcent",
@@ -18,6 +19,9 @@ var rootCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	},
+	// Execute prints the error once; a usage dump would bury it.
+	SilenceUsage:  true,
+	SilenceErrors: true,
 }
 
 // Execute is the entry point called from main.

@@ -17,6 +17,13 @@ type batchPricingFetcher interface {
 
 const defaultBatchPriceFilter = ">=0"
 
+// Status messages for resources that carry no price. StatusUnsupported marks a resource the
+// estimate could not price, so it is missing from the totals (see JSONTotals.Unpriced).
+const (
+	StatusUnsupported = "Sorry, not supported yet"
+	StatusFree        = "free resource"
+)
+
 // hoursPerMonth is the standard monthly hours used for all hourly→monthly conversions.
 const hoursPerMonth = 730
 
@@ -219,9 +226,9 @@ func EstimateAllResources(client batchPricingFetcher, records []resources.Decode
 
 	for _, record := range records {
 		if record.NoPricing {
-			statusMsg := "Sorry, not supported yet"
+			statusMsg := StatusUnsupported
 			if record.IsFreeType {
-				statusMsg = "free resource"
+				statusMsg = StatusFree
 			}
 			result = append(result, resources.EstimateResult{
 				ResourceName:   record.Name,
@@ -277,7 +284,7 @@ func EstimateAllResources(client batchPricingFetcher, records []resources.Decode
 				Region:         record.Region,
 				Props:          record.Props,
 				InputsJSON:     record.InputsJSON,
-				StatusMsg:      "Sorry, not supported yet",
+				StatusMsg:      StatusUnsupported,
 				RegionFallback: record.RegionFallback,
 			})
 			continue
@@ -293,7 +300,7 @@ func EstimateAllResources(client batchPricingFetcher, records []resources.Decode
 				Region:         record.Region,
 				Props:          record.Props,
 				InputsJSON:     record.InputsJSON,
-				StatusMsg:      "Sorry, not supported yet",
+				StatusMsg:      StatusUnsupported,
 				RegionFallback: record.RegionFallback,
 			})
 			continue
@@ -312,7 +319,7 @@ func EstimateAllResources(client batchPricingFetcher, records []resources.Decode
 				Region:         record.Region,
 				Props:          record.Props,
 				InputsJSON:     record.InputsJSON,
-				StatusMsg:      "free resource",
+				StatusMsg:      StatusFree,
 				RegionFallback: record.RegionFallback,
 			})
 			continue

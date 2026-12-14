@@ -288,7 +288,11 @@ func SuggestRegions(
 	} else {
 		seen := map[string]struct{}{}
 		for _, p := range productTags {
-			if regs, ok := productRegions[strings.ToLower(p)]; ok {
+			regs, ok := productRegions[p]
+			if !ok {
+				regs, ok = productRegions[strings.ToLower(p)]
+			}
+			if ok {
 				for _, r := range regs {
 					if r != "" {
 						seen[r] = struct{}{}
