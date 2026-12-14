@@ -3,40 +3,28 @@ package cmd
 import (
 	"fmt"
 
+	"github.com/OverloadBlitz/cloudcent-cli/internal/api"
 	"github.com/OverloadBlitz/cloudcent-cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
 var configCmd = &cobra.Command{
 	Use:   "config",
-	Short: "Show current configuration",
+	Short: "Show where CloudCent keeps its files and which API it calls",
 	RunE:  runConfig,
 }
 
 func runConfig(cmd *cobra.Command, args []string) error {
-	cfg, err := config.Load()
+	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
-	if cfg == nil {
-		fmt.Println("Not authenticated. Run `cloudcent init` to authenticate.")
-		return nil
-	}
+	metadata, _ := config.MetadataGzPath()
+	cache, _ := config.DBPath()
 
-	p, _ := config.Path()
-	maskedKey := "Not set"
-	if cfg.APIKey != nil {
-		key := *cfg.APIKey
-		if len(key) > 12 {
-			maskedKey = key[:8] + "..." + key[len(key)-4:]
-		} else {
-			maskedKey = "****"
-		}
-	}
-
-	fmt.Printf("Config Path:  %s\n", p)
-	fmt.Printf("CLI ID:       %s\n", cfg.CliID)
-	fmt.Printf("API Key:      %s\n", maskedKey)
-	fmt.Println("Status:       Authenticated")
+	fmt.Printf("API:          %s (no key needed)\n", api.APIBaseURL)
+	fmt.Printf("Data dir:     %s\n", dir)
+	fmt.Printf("Metadata:     %s\n", metadata)
+	fmt.Printf("Cache:        %s\n", cache)
 	return nil
 }

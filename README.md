@@ -53,20 +53,13 @@ irm https://raw.githubusercontent.com/OverloadBlitz/cloudcent-cli/main/install.p
 
 ```bash
 cloudcent --help
-cloudcent init
+cloudcent metadata refresh
 ```
 
-Run `cloudcent init` to authenticate through your browser.
+`cloudcent metadata refresh` downloads the pricing metadata to `~/.cloudcent/metadata.json.gz`.
 
-This will generate a free API key and store it at:
-
-```text
-~/.cloudcent/config.yaml
-```
-
-This API key is used to access the my pricing API.
-
-No cloud or Pulumi account is required.
+No sign-up, API key, cloud account or Pulumi account is required. The pricing API limits each IP address
+to 20 requests a minute; going over the limit five minutes in a row blocks that IP for an hour.
 
 > **Note:** For Pulumi projects, only Python is currently supported.
 
@@ -90,13 +83,12 @@ cloudcent pulumi estimate
 
 ```
 cloudcent                 # Show help
-cloudcent init            # Authenticate via browser
 cloudcent pulumi estimate  # Estimate costs from pulumi codes (see --budget/--baseline guardrails)
 cloudcent history         # Show past queries
 cloudcent cache stats     # Show cache statistics
 cloudcent cache clear     # Clear cache and history
 cloudcent metadata refresh  # Download latest pricing metadata
-cloudcent config          # Show current configuration
+cloudcent config          # Show the API URL and where local files live
 ```
 
 ## CI/CD Cost Guardrail
@@ -150,12 +142,9 @@ steps:
       budget: "500"
       max-increase: "50"
       max-increase-pct: "20"
-    env:
-      CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-      CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
 ```
 
-Required repository secrets: `CLOUDCENT_API_KEY` and `CLOUDCENT_CLI_ID`.
+No repository secrets are needed.
 
 Ready-to-copy workflows are in [`examples/workflows/`](examples/workflows):
 - [`cost-guardrail.yml`](examples/workflows/cost-guardrail.yml) — uses the composite action.

@@ -336,10 +336,7 @@ func runPulumiEstimate(cmd *cobra.Command, args []string) error {
 	modelMap := parseModelFlags(pulumiEstimateModelFlags)
 
 	logf("\n=== Resources to be created: %d ===\n", len(decodedResources))
-	client, apiError := api.New()
-	if apiError != nil {
-		return fmt.Errorf("pricing api error: %w", err)
-	}
+	client := api.New()
 	estimatedResources, estimateError := estimate.EstimateAllResources(client, decodedResources, usageMap, modelMap)
 	if estimateError != nil {
 		return fmt.Errorf("estimating resources: %w", estimateError)

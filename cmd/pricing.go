@@ -47,13 +47,7 @@ func runPricing(cmd *cobra.Command, args []string) error {
 		attrMap[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
 	}
 
-	client, err := api.New()
-	if err != nil {
-		return err
-	}
-	if !client.IsInitialized() {
-		return fmt.Errorf("not authenticated — run 'cloudcent init' first")
-	}
+	client := api.New()
 
 	regionStr := "all regions"
 	if len(pricingRegions) > 0 {

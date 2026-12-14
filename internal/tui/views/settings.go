@@ -5,7 +5,6 @@ package views
 import (
 	"strings"
 
-	"github.com/OverloadBlitz/cloudcent-cli/internal/config"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -63,7 +62,7 @@ func (v *SettingsView) HandleKey(key string) SettingsEvent {
 	return SettingsEventNone
 }
 
-func (v *SettingsView) Render(active bool, cfg *config.Config, configPath, version string) string {
+func (v *SettingsView) Render(active bool, apiURL, dataDir, version string) string {
 	headerFocused := active && v.ActiveSection == SettingsSectionHeader
 	contentFocused := active && v.ActiveSection == SettingsSectionContent
 
@@ -100,35 +99,13 @@ func (v *SettingsView) Render(active bool, cfg *config.Config, configPath, versi
 	contentLines = append(contentLines, lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("Configuration"))
 	contentLines = append(contentLines, "")
 
-	if cfg != nil {
-		maskedKey := "Not set"
-		if cfg.APIKey != nil {
-			key := *cfg.APIKey
-			if len(key) > 12 {
-				maskedKey = key[:8] + "..." + key[len(key)-4:]
-			} else {
-				maskedKey = "****"
-			}
-		}
-		contentLines = append(contentLines,
-			lipgloss.NewStyle().Foreground(colorCyan).Render("CLI ID:       ")+
-				lipgloss.NewStyle().Foreground(colorWhite).Render(cfg.CliID))
-		contentLines = append(contentLines, "")
-		contentLines = append(contentLines,
-			lipgloss.NewStyle().Foreground(colorCyan).Render("API Key:      ")+
-				lipgloss.NewStyle().Foreground(colorWhite).Render(maskedKey))
-		contentLines = append(contentLines, "")
-		contentLines = append(contentLines,
-			lipgloss.NewStyle().Foreground(colorCyan).Render("Config Path:  ")+
-				lipgloss.NewStyle().Foreground(colorWhite).Render(configPath))
-		contentLines = append(contentLines, "")
-		contentLines = append(contentLines, "")
-		contentLines = append(contentLines, lipgloss.NewStyle().Foreground(colorGreen).Render("Status: Authenticated"))
-	} else {
-		contentLines = append(contentLines, lipgloss.NewStyle().Foreground(colorRed).Render("Status: Not authenticated"))
-		contentLines = append(contentLines, "")
-		contentLines = append(contentLines, lipgloss.NewStyle().Foreground(colorDarkGray).Render("Run `cloudcent init` to authenticate."))
-	}
+	contentLines = append(contentLines,
+		lipgloss.NewStyle().Foreground(colorCyan).Render("API:          ")+
+			lipgloss.NewStyle().Foreground(colorWhite).Render(apiURL+" (no key needed)"))
+	contentLines = append(contentLines, "")
+	contentLines = append(contentLines,
+		lipgloss.NewStyle().Foreground(colorCyan).Render("Data Dir:     ")+
+			lipgloss.NewStyle().Foreground(colorWhite).Render(dataDir))
 
 	settingsTitle := lipgloss.NewStyle().Foreground(contentBorderColor).Render("Settings")
 	contentStr := boxWithTitleMinHeight(settingsTitle, strings.Join(contentLines, "\n"), contentBorderColor, v.Width, contentMinHeight)

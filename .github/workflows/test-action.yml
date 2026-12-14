@@ -36,9 +36,6 @@ jobs:
           sudo mv cloudcent /usr/local/bin/cloudcent
 
       - name: Download pricing metadata
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
         run: cloudcent metadata refresh
 
       - name: Run guardrail action (budget pass)
@@ -49,9 +46,6 @@ jobs:
           budget: "100"
           install-cli: "false"
           comment: "false"
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
 
       - name: Verify outputs
         run: |
@@ -81,9 +75,6 @@ jobs:
           sudo mv cloudcent /usr/local/bin/cloudcent
 
       - name: Download pricing metadata
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
         run: cloudcent metadata refresh
 
       - name: Run guardrail action (budget breach, warn-only)
@@ -95,9 +86,6 @@ jobs:
           fail-on-breach: "false"
           install-cli: "false"
           comment: "false"
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
 
       - name: Verify outputs
         run: |
@@ -127,9 +115,6 @@ jobs:
           sudo mv cloudcent /usr/local/bin/cloudcent
 
       - name: Download pricing metadata
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
         run: cloudcent metadata refresh
 
       - name: Run guardrail action (budget breach, should fail)
@@ -141,9 +126,6 @@ jobs:
           budget: "0.50"
           install-cli: "false"
           comment: "false"
-        env:
-          CLOUDCENT_API_KEY: ${{ secrets.CLOUDCENT_API_KEY }}
-          CLOUDCENT_CLI_ID: ${{ secrets.CLOUDCENT_CLI_ID }}
 
       - name: Verify action failed on breach
         run: |

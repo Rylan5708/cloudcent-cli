@@ -29,13 +29,7 @@ func init() {
 }
 
 func runMetadataRefresh(cmd *cobra.Command, args []string) error {
-	client, err := api.New()
-	if err != nil {
-		return err
-	}
-	if !client.IsInitialized() {
-		return fmt.Errorf("not authenticated — run 'cloudcent init' first")
-	}
+	client := api.New()
 
 	fmt.Println("Downloading metadata…")
 	if err := client.DownloadMetadataGz(); err != nil {

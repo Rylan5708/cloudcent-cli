@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/OverloadBlitz/cloudcent-cli/internal/config"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -18,20 +16,20 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func newTestClient(t *testing.T, withAuth bool, fn roundTripFunc) *Client {
+func newTestClient(t *testing.T, fn roundTripFunc) *Client {
 	t.Helper()
+	return &Client{http: &http.Client{Transport: fn}}
+}
 
-	client := &Client{
-		http: &http.Client{Transport: fn},
+// expectNoCredentials fails if a request carries the old API key or CLI id headers.
+func expectNoCredentials(t *testing.T, req *http.Request) {
+	t.Helper()
+	if got := req.Header.Get("Authorization"); got != "" {
+		t.Fatalf("expected no auth header, got %q", got)
 	}
-	if withAuth {
-		apiKey := "test-api-key"
-		client.Config = &config.Config{
-			CliID:  "test-cli-id",
-			APIKey: &apiKey,
-		}
+	if got := req.Header.Get("X-Cli-Id"); got != "" {
+		t.Fatalf("expected no cli id header, got %q", got)
 	}
-	return client
 }
 
 func response(status int, body string) *http.Response {
@@ -42,20 +40,15 @@ func response(status int, body string) *http.Response {
 	}
 }
 
-func TestPostIncludesJSONAndAuthHeaders(t *testing.T) {
-	client := newTestClient(t, true, func(req *http.Request) (*http.Response, error) {
+func TestPostSendsJSONWithoutCredentials(t *testing.T) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodPost {
 			t.Fatalf("expected POST request, got %s", req.Method)
 		}
 		if got := req.Header.Get("Content-Type"); got != "application/json" {
 			t.Fatalf("expected JSON content type, got %q", got)
 		}
-		if got := req.Header.Get("Authorization"); got != "Bearer test-api-key" {
-			t.Fatalf("expected auth header, got %q", got)
-		}
-		if got := req.Header.Get("X-Cli-Id"); got != "test-cli-id" {
-			t.Fatalf("expected cli id header, got %q", got)
-		}
+		expectNoCredentials(t, req)
 
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
@@ -68,7 +61,7 @@ func TestPostIncludesJSONAndAuthHeaders(t *testing.T) {
 		return response(http.StatusOK, `{"status":"ok"}`), nil
 	})
 
-	status, data, err := client.post("https://example.com/test", map[string]string{"exchange_code": "abc123"}, true)
+	status, data, err := client.post("https://example.com/test", map[string]string{"exchange_code": "abc123"})
 	if err != nil {
 		t.Fatalf("post returned error: %v", err)
 	}
@@ -81,7 +74,7 @@ func TestPostIncludesJSONAndAuthHeaders(t *testing.T) {
 }
 
 func TestFetchPricingReturnsEmptyResponseOnNotFound(t *testing.T) {
-	client := newTestClient(t, true, func(req *http.Request) (*http.Response, error) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodPost {
 			t.Fatalf("expected POST request, got %s", req.Method)
 		}
@@ -121,7 +114,7 @@ func TestFetchPricingReturnsEmptyResponseOnNotFound(t *testing.T) {
 }
 
 func TestFetchPricingBatchUsesExpectedRequestShape(t *testing.T) {
-	client := newTestClient(t, true, func(req *http.Request) (*http.Response, error) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodPost {
 			t.Fatalf("expected POST request, got %s", req.Method)
 		}
@@ -169,50 +162,18 @@ func TestFetchPricingBatchUsesExpectedRequestShape(t *testing.T) {
 	}
 }
 
-func TestGenerateTokenUsesPostWithoutAuthAndParsesFallbackFields(t *testing.T) {
-	client := newTestClient(t, false, func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPost {
-			t.Fatalf("expected POST request, got %s", req.Method)
-		}
-		if req.URL.String() != CLIBaseURL+"/api/auth/generate-token" {
-			t.Fatalf("unexpected URL: %s", req.URL.String())
-		}
-		if got := req.Header.Get("Authorization"); got != "" {
-			t.Fatalf("expected no auth header, got %q", got)
-		}
-		if got := req.Header.Get("Content-Type"); got != "" {
-			t.Fatalf("expected empty content type for nil POST body, got %q", got)
-		}
-
-		return response(http.StatusOK, `{"token":"access-token","exchange_id":"exchange-code"}`), nil
-	})
-
-	result, err := client.GenerateToken()
-	if err != nil {
-		t.Fatalf("GenerateToken returned error: %v", err)
-	}
-	if result.AccessToken != "access-token" {
-		t.Fatalf("unexpected access token: %q", result.AccessToken)
-	}
-	if result.ExchangeCode != "exchange-code" {
-		t.Fatalf("unexpected exchange code: %q", result.ExchangeCode)
-	}
-}
-
 func TestDownloadMetadataGzUsesGeneralGetAndWritesFile(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
 
-	client := newTestClient(t, true, func(req *http.Request) (*http.Response, error) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodGet {
 			t.Fatalf("expected GET request, got %s", req.Method)
 		}
 		if req.URL.String() != APIBaseURL+"/pricing/metadata" {
 			t.Fatalf("unexpected URL: %s", req.URL.String())
 		}
-		if got := req.Header.Get("Authorization"); got != "Bearer test-api-key" {
-			t.Fatalf("expected auth header, got %q", got)
-		}
+		expectNoCredentials(t, req)
 
 		return response(http.StatusOK, "gzip-content"), nil
 	})
@@ -231,17 +192,12 @@ func TestDownloadMetadataGzUsesGeneralGetAndWritesFile(t *testing.T) {
 	}
 }
 
-func TestGetCanSkipAuthHeaders(t *testing.T) {
-	client := newTestClient(t, false, func(req *http.Request) (*http.Response, error) {
+func TestGetSendsNoCredentials(t *testing.T) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodGet {
 			t.Fatalf("expected GET request, got %s", req.Method)
 		}
-		if got := req.Header.Get("Authorization"); got != "" {
-			t.Fatalf("expected no auth header, got %q", got)
-		}
-		if got := req.Header.Get("X-Cli-Id"); got != "" {
-			t.Fatalf("expected no cli id header, got %q", got)
-		}
+		expectNoCredentials(t, req)
 
 		return response(http.StatusOK, "ok"), nil
 	})
@@ -250,7 +206,7 @@ func TestGetCanSkipAuthHeaders(t *testing.T) {
 		Scheme: "https",
 		Host:   "example.com",
 		Path:   "/health",
-	}).String(), false)
+	}).String())
 	if err != nil {
 		t.Fatalf("get returned error: %v", err)
 	}
@@ -259,5 +215,30 @@ func TestGetCanSkipAuthHeaders(t *testing.T) {
 	}
 	if string(data) != "ok" {
 		t.Fatalf("unexpected response body: %s", string(data))
+	}
+}
+
+func TestFetchPricingBatchTreatsNotFoundAsAnError(t *testing.T) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
+		return response(http.StatusNotFound, ""), nil
+	})
+
+	result, err := client.FetchPricingBatch(BatchPricingRequest{Requests: []BatchPricingRequestItem{{Provider: "aws", Region: "us-east-1"}}})
+	if err == nil {
+		t.Fatalf("expected an error for a missing endpoint, got %#v", result)
+	}
+}
+
+func TestRateLimitedResponsesSayWhenToRetry(t *testing.T) {
+	client := newTestClient(t, func(req *http.Request) (*http.Response, error) {
+		return response(http.StatusTooManyRequests, `{"error":"rate limited: at most 20 requests per minute","retry_after":45}`), nil
+	})
+
+	_, err := client.FetchPricingBatch(BatchPricingRequest{Requests: []BatchPricingRequestItem{{Provider: "aws", Region: "us-east-1"}}})
+	if err == nil {
+		t.Fatal("expected an error for a 429")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "at most 20 requests per minute") || !strings.Contains(msg, "try again in 45s") {
+		t.Fatalf("unexpected error message: %s", msg)
 	}
 }
